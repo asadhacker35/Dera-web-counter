@@ -17,6 +17,10 @@ const BLOCKED_TOP_LEVEL = new Set([
   'firestore.rules',
   'firestore.indexes.json',
   'firebase-applet-config.json',
+  'src',
+  'dist',
+  'vite.config.ts',
+  'tsconfig.json',
 ]);
 
 export function isBlockedPath(urlPath) {
@@ -45,7 +49,11 @@ export function hasFileExtension(urlPath) {
 
 export function createApp(rootDir = __dirname) {
   const app = express();
-  const indexHtmlPath = path.join(rootDir, 'index.html');
+  const distDir = path.join(rootDir, 'dist');
+  const distIndexHtmlPath = path.join(distDir, 'index.html');
+  const rootIndexHtmlPath = path.join(rootDir, 'index.html');
+
+  const getIndexHtmlPath = () => (fs.existsSync(distIndexHtmlPath) ? distIndexHtmlPath : rootIndexHtmlPath);
 
   app.disable('x-powered-by');
 
@@ -61,17 +69,21 @@ export function createApp(rootDir = __dirname) {
     next();
   });
 
-  app.use(
-    express.static(rootDir, {
-      dotfiles: 'ignore',
-      index: 'index.html',
-      setHeaders(res, filePath) {
-        if (filePath.endsWith('.webmanifest')) {
-          res.type('application/manifest+json');
-        }
-      },
-    }),
-  );
+  const staticOptions = {
+    dotfiles: 'ignore',
+    index: 'index.html',
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('.webmanifest')) {
+        res.type('application/manifest+json');
+      }
+    },
+  };
+
+  if (fs.existsSync(distDir)) {
+    app.use(express.static(distDir, staticOptions));
+  }
+
+  app.use(express.static(rootDir, staticOptions));
 
   app.use((req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -82,6 +94,7 @@ export function createApp(rootDir = __dirname) {
       res.status(404).type('text/plain').send('Not Found');
       return;
     }
+    const indexHtmlPath = getIndexHtmlPath();
     if (!fs.existsSync(indexHtmlPath)) {
       res.status(500).type('text/plain').send('Missing index.html');
       return;
