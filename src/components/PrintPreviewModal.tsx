@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Printer, X } from 'lucide-react';
+import { Printer, RotateCcw, X } from 'lucide-react';
 import type { OrderRecord } from '../types/pos';
 import { useCounter } from '../context/CounterContext';
 import { TRANSLATIONS } from '../utils/i18n';
@@ -11,7 +11,16 @@ interface PrintPreviewModalProps {
 }
 
 export function PrintPreviewModal({ order, onClose }: PrintPreviewModalProps) {
-  const { language, settings, paperWidth, setPaperWidth, printJobs, triggerPrint } = useCounter();
+  const {
+    language,
+    settings,
+    paperWidth,
+    setPaperWidth,
+    printerConfig,
+    printJobs,
+    triggerPrint,
+    retryPrintJob,
+  } = useCounter();
   const t = TRANSLATIONS[language];
   const [docTab, setDocTab] = useState<'customer_receipt' | 'kitchen_ticket'>('customer_receipt');
 
@@ -23,6 +32,15 @@ export function PrintPreviewModal({ order, onClose }: PrintPreviewModalProps) {
       : formatThermalReceipt(order, settings, paperWidth);
 
   const history = printJobs.filter((j) => j.orderId === order.id).slice(0, 5);
+
+  const modeLabel =
+    printerConfig.connectionMode === 'rawbt_usb'
+      ? t.connRawBtUsb
+      : printerConfig.connectionMode === 'bluetooth'
+        ? t.connBluetooth
+        : printerConfig.connectionMode === 'wifi_lan'
+          ? `${t.connWifi} (${printerConfig.wifiHost}:${printerConfig.wifiPort})`
+          : t.connBrowser;
 
   return (
     <div
@@ -38,19 +56,19 @@ export function PrintPreviewModal({ order, onClose }: PrintPreviewModalProps) {
       />
       <div className="relative z-10 w-full sm:max-w-lg max-h-[88vh] rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
         <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 no-print">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-base font-bold font-display text-slate-900 dark:text-white">
               {t.previewPrint}
             </h2>
-            <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-              #{order.orderNumber}
+            <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+              #{order.orderNumber} · {modeLabel}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -115,14 +133,30 @@ export function PrintPreviewModal({ order, onClose }: PrintPreviewModalProps) {
               {history.map((job) => (
                 <div
                   key={job.id}
-                  className="flex items-center justify-between text-xs py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-b-0"
+                  className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-b-0"
                 >
-                  <span className="text-slate-700 dark:text-slate-200">
-                    {job.jobType === 'kitchen_ticket' ? 'Kitchen KOT' : 'Customer Bill'} ({job.paperWidth})
-                  </span>
-                  <span className="font-mono text-slate-500 dark:text-slate-400">
-                    {new Date(job.createdAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })}
-                  </span>
+                  <div className="min-w-0">
+                    <span className="text-slate-700 dark:text-slate-200">
+                      {job.jobType === 'kitchen_ticket' ? 'Kitchen KOT' : 'Customer Bill'} ({job.paperWidth})
+                    </span>
+                    <span
+                      className={`ms-2 text-[11px] font-semibold ${
+                        job.status === 'failed'
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      · {job.status === 'failed' ? 'Failed' : job.status === 'sent_to_rawbt' ? 'RawBT' : 'Printed'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void retryPrintJob(job)}
+                    className="min-h-[30px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>{t.retryPrint}</span>
+                  </button>
                 </div>
               ))}
             </div>
@@ -133,14 +167,20 @@ export function PrintPreviewModal({ order, onClose }: PrintPreviewModalProps) {
           <button
             type="button"
             onClick={() => void triggerPrint(order, docTab, true)}
-            className="min-h-[44px] px-4 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <Printer className="w-4 h-4" />
-            <span>RawBT Print</span>
+            <span>
+              {printerConfig.connectionMode === 'wifi_lan'
+                ? 'Wi-Fi Print'
+                : printerConfig.connectionMode === 'bluetooth'
+                  ? 'Bluetooth Print'
+                  : 'Auto RawBT Print'}
+            </span>
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() => void triggerPrint(order, docTab, true, 'browser')}
             className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <Printer className="w-4 h-4" />

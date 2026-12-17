@@ -29,7 +29,7 @@ import {
 import { normalizeOrderBucket } from './utils/posLogic';
 
 function CounterShell() {
-  const { orders, tables, toasts, dismissToast } = useCounter();
+  const { orders, tables, toasts, dismissToast, activeBrowserPrintText } = useCounter();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('new_order');
   const [orderType, setOrderType] = useState<OrderType>('takeaway');
@@ -114,7 +114,7 @@ function CounterShell() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <main className="flex-1 min-w-0">
+      <main className="flex-1 min-w-0 no-print">
         {activeTab === 'new_order' && (
           <PosView
             orderType={orderType}
@@ -234,6 +234,12 @@ function CounterShell() {
               </button>
             </div>
           ))}
+        </div>
+      )}
+      {/* Print-only thermal receipt sheet for Browser Print mode */}
+      {activeBrowserPrintText && (
+        <div className="hidden print:block p-2 bg-white text-black">
+          <pre className="font-mono text-xs leading-snug whitespace-pre">{activeBrowserPrintText}</pre>
         </div>
       )}
     </div>

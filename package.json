@@ -8,7 +8,7 @@
     "start": "node server.js",
     "build": "vite build",
     "lint": "tsc --noEmit && node --check server.js && node --check server.test.mjs",
-    "test": "node --test server.test.mjs && npx --yes tsx --test src/utils/posLogic.test.ts"
+    "test": "node --test server.test.mjs && npx --yes tsx --test src/utils/posLogic.test.ts src/utils/printerEngine.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

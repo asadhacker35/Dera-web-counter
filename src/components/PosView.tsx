@@ -71,6 +71,7 @@ export function PosView({
     settings,
     cashierName,
     isOnline,
+    printerConfig,
     placeOrder,
     triggerPrint,
     pushToast,
@@ -199,7 +200,9 @@ export function PosView({
       });
 
       await placeOrder(order);
-      void triggerPrint(order, 'kitchen_ticket', false);
+      if (printerConfig.autoPrintKot) {
+        void triggerPrint(order, 'kitchen_ticket', false);
+      }
 
       onClearCart();
       setDiscountPkr(0);

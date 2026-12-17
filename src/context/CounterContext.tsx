@@ -18,6 +18,7 @@ import {
   googleProvider,
   isOwnerEmail,
   OperationType,
+  reconnectFirestoreNetwork,
   testConnection,
 } from '../firebase';
 import {
@@ -38,6 +39,8 @@ import type {
   OrderStatus,
   PaperWidth,
   PaymentMethod,
+  PrinterConfig,
+  PrinterConnectionMode,
   PrintJobRecord,
   RestaurantSettings,
   RiderAssignment,
@@ -47,18 +50,27 @@ import type {
   ToastMessage,
 } from '../types/pos';
 import {
-  buildRawBtUri,
   calculatePaymentSummary,
-  formatKitchenTicket,
-  formatThermalReceipt,
   generateOrderId,
   normalizePakistanPhone,
 } from '../utils/posLogic';
+import {
+  buildEscPosFromText,
+  buildEscPosTestTicket,
+  buildEscPosTicket,
+  DEFAULT_PRINTER_CONFIG,
+  disconnectBluetoothPrinter,
+  dispatchThermalPrint,
+  encodeBytesToBase64,
+  getConnectedBluetoothName,
+  pairBluetoothPrinter,
+} from '../utils/printerEngine';
 
 const LS_KEYS = {
   theme: 'dera_theme_mode_v1',
   lang: 'dera_lang_v1',
   paperWidth: 'dera_printer_width_v1',
+  printerConfig: 'dera_printer_config_v2',
   cashierName: 'dera_active_cashier_v1',
   localOrders: 'dera_counter_orders_v2',
   localTables: 'dera_counter_tables_v2',
@@ -123,6 +135,12 @@ interface CounterContextValue {
   setLanguage: (lang: AppLanguage) => void;
   paperWidth: PaperWidth;
   setPaperWidth: (w: PaperWidth) => void;
+  printerConfig: PrinterConfig;
+  updatePrinterConfig: (patch: Partial<PrinterConfig>) => void;
+  bluetoothConnectedName: string | null;
+  connectBluetoothPrinter: () => Promise<void>;
+  disconnectBluetooth: () => void;
+  activeBrowserPrintText: string | null;
 
   isOnline: boolean;
   isSyncing: boolean;
@@ -154,8 +172,14 @@ interface CounterContextValue {
   flagOrderIssue: (order: OrderRecord, reason: string, note: string) => Promise<void>;
   updateTableStatus: (tableId: string, status: TableRecord['status'], activeOrderId?: string, guestCount?: number) => Promise<void>;
   recordKhataRepayment: (customer: CustomerRecord, amountPkr: number, method: PaymentMethod, note?: string) => Promise<void>;
-  triggerPrint: (order: OrderRecord, jobType: 'customer_receipt' | 'kitchen_ticket', isReprint?: boolean) => Promise<string>;
-  triggerTestPrint: () => void;
+  triggerPrint: (
+    order: OrderRecord,
+    jobType: 'customer_receipt' | 'kitchen_ticket',
+    isReprint?: boolean,
+    overrideMode?: PrinterConnectionMode,
+  ) => Promise<string>;
+  retryPrintJob: (job: PrintJobRecord) => Promise<void>;
+  triggerTestPrint: () => Promise<void>;
 
   toasts: ToastMessage[];
   pushToast: (type: ToastMessage['type'], text: string) => void;
@@ -187,13 +211,26 @@ export function CounterProvider({ children }: { children: React.ReactNode }) {
     }
   });
 
-  const [paperWidth, setPaperWidthState] = useState<PaperWidth>(() => {
+  const [printerConfig, setPrinterConfigState] = useState<PrinterConfig>(() => {
+    const saved = readJson<Partial<PrinterConfig>>(LS_KEYS.printerConfig, {});
+    let legacyWidth: PaperWidth | undefined;
     try {
-      return localStorage.getItem(LS_KEYS.paperWidth) === '58mm' ? '58mm' : '80mm';
+      const w = localStorage.getItem(LS_KEYS.paperWidth);
+      if (w === '58mm' || w === '80mm') legacyWidth = w;
     } catch {
-      return '80mm';
+      // ignore
     }
+    return {
+      ...DEFAULT_PRINTER_CONFIG,
+      ...(legacyWidth ? { paperWidth: legacyWidth } : {}),
+      ...saved,
+      wifiPort: typeof saved.wifiPort === 'number' && saved.wifiPort > 0 ? saved.wifiPort : DEFAULT_PRINTER_CONFIG.wifiPort,
+    };
   });
+  const [bluetoothConnectedName, setBluetoothConnectedName] = useState<string | null>(() => getConnectedBluetoothName());
+  const [activeBrowserPrintText, setActiveBrowserPrintText] = useState<string | null>(null);
+
+  const paperWidth = printerConfig.paperWidth;
 
   const [cashierName, setCashierNameState] = useState<string>(() => {
     try {
@@ -292,14 +329,45 @@ export function CounterProvider({ children }: { children: React.ReactNode }) {
 
   const setTheme = useCallback((mode: ThemeMode) => setThemeState(mode), []);
   const setLanguage = useCallback((lang: AppLanguage) => setLanguageState(lang), []);
-  const setPaperWidth = useCallback((w: PaperWidth) => {
-    setPaperWidthState(w);
-    try {
-      localStorage.setItem(LS_KEYS.paperWidth, w);
-    } catch {
-      // ignore
-    }
+
+  const updatePrinterConfig = useCallback((patch: Partial<PrinterConfig>) => {
+    setPrinterConfigState((prev) => {
+      const next: PrinterConfig = { ...prev, ...patch };
+      writeJson(LS_KEYS.printerConfig, next);
+      try {
+        localStorage.setItem(LS_KEYS.paperWidth, next.paperWidth);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   }, []);
+
+  const setPaperWidth = useCallback(
+    (w: PaperWidth) => {
+      updatePrinterConfig({ paperWidth: w });
+    },
+    [updatePrinterConfig],
+  );
+
+  const connectBluetoothPrinter = useCallback(async () => {
+    const res = await pairBluetoothPrinter();
+    if (res.ok && res.deviceName) {
+      setBluetoothConnectedName(res.deviceName);
+      updatePrinterConfig({ bluetoothDeviceName: res.deviceName, connectionMode: 'bluetooth' });
+      pushToast('success', `Bluetooth connected: ${res.deviceName}`);
+    } else {
+      pushToast('warning', res.error || 'Bluetooth pairing failed');
+    }
+  }, [updatePrinterConfig, pushToast]);
+
+  const disconnectBluetooth = useCallback(() => {
+    disconnectBluetoothPrinter();
+    setBluetoothConnectedName(null);
+    updatePrinterConfig({ bluetoothDeviceName: undefined });
+    pushToast('info', 'Bluetooth printer disconnected');
+  }, [updatePrinterConfig, pushToast]);
+
   const setCashierName = useCallback((name: string) => {
     const trimmed = name.trim() || 'Cashier 1';
     setCashierNameState(trimmed);
@@ -310,14 +378,23 @@ export function CounterProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const [catalogBootReady, setCatalogBootReady] = useState(false);
+
   // Network listeners + Firestore startup connectivity test
   useEffect(() => {
-    void testConnection();
-    const handleOnline = () => setIsOnline(true);
+    let active = true;
+    void testConnection().finally(() => {
+      if (active) setCatalogBootReady(true);
+    });
+    const handleOnline = () => {
+      setIsOnline(true);
+      void reconnectFirestoreNetwork().then(() => testConnection());
+    };
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
+      active = false;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -375,8 +452,11 @@ export function CounterProvider({ children }: { children: React.ReactNode }) {
     return unsub;
   }, []);
 
-  // Public Firestore listeners (menu + settings)
+  // Public Firestore listeners (menu + settings) — attached right after startup probe settles
+  // so 100+ menu item docs never starve the initial connection handshake on slower mobile networks.
   useEffect(() => {
+    if (!catalogBootReady) return;
+
     const unsubSettings = onSnapshot(
       query(collection(db, 'restaurantSettings'), limit(5)),
       (snap) => {
@@ -432,7 +512,7 @@ export function CounterProvider({ children }: { children: React.ReactNode }) {
       unsubCategories();
       unsubItems();
     };
-  }, []);
+  }, [catalogBootReady]);
 
   // Authenticated operational Firestore listeners
   useEffect(() => {
@@ -999,73 +1079,95 @@ export function CounterProvider({ children }: { children: React.ReactNode }) {
     [user, cashierName, staffRole, persistDoc, pushToast],
   );
 
+  const triggerBrowserPrintSheet = useCallback((plainText: string) => {
+    setActiveBrowserPrintText(plainText);
+    window.setTimeout(() => {
+      window.print();
+    }, 80);
+  }, []);
+
   const triggerPrint = useCallback(
-    async (order: OrderRecord, jobType: 'customer_receipt' | 'kitchen_ticket', isReprint = false) => {
-      const payloadText =
-        jobType === 'kitchen_ticket'
-          ? formatKitchenTicket(order, paperWidth, { isReprint })
-          : formatThermalReceipt(order, settings, paperWidth);
+    async (
+      order: OrderRecord,
+      jobType: 'customer_receipt' | 'kitchen_ticket',
+      isReprint = false,
+      overrideMode?: PrinterConnectionMode,
+    ) => {
+      const effectiveConfig: PrinterConfig = overrideMode
+        ? { ...printerConfig, connectionMode: overrideMode }
+        : printerConfig;
+
+      const built = buildEscPosTicket(order, jobType, settings, effectiveConfig, isReprint);
+      const label = jobType === 'kitchen_ticket' ? `KOT #${order.orderNumber}` : `Bill #${order.orderNumber}`;
+      const result = await dispatchThermalPrint(built.escPosBytes, built.base64, effectiveConfig, label);
 
       const now = new Date().toISOString();
       const jobId = generateOrderId('prt');
-      const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
-
       const job: PrintJobRecord = {
         id: jobId,
         orderId: order.id,
         orderNumber: order.orderNumber,
         jobType,
-        paperWidth,
-        status: isAndroid ? 'sent_to_rawbt' : 'printed',
-        payloadText,
+        paperWidth: effectiveConfig.paperWidth,
+        status: result.status,
+        payloadText: built.plainText,
         createdAt: now,
       };
 
       setLocalPrints((prev) => [job, ...prev.slice(0, 60)]);
       await persistDoc('printJobs', jobId, job as unknown as Record<string, unknown>, 'set');
 
-      if (isAndroid) {
-        try {
-          const uri = buildRawBtUri(payloadText);
-          const link = document.createElement('a');
-          link.href = uri;
-          link.style.display = 'none';
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-          pushToast('success', `Sent ${jobType === 'kitchen_ticket' ? 'KOT' : 'Bill'} to RawBT (${paperWidth})`);
-        } catch {
-          pushToast('info', `${jobType === 'kitchen_ticket' ? 'KOT' : 'Bill'} queued for print`);
-        }
-      } else {
-        pushToast('success', `${jobType === 'kitchen_ticket' ? 'KOT' : 'Bill'} ready (${paperWidth})`);
+      if (result.shouldTriggerBrowserPrint) {
+        triggerBrowserPrintSheet(built.plainText);
       }
 
-      return payloadText;
+      pushToast(result.ok ? 'success' : 'error', result.message);
+      return built.plainText;
     },
-    [paperWidth, settings, persistDoc, pushToast],
+    [printerConfig, settings, persistDoc, triggerBrowserPrintSheet, pushToast],
   );
 
-  const triggerTestPrint = useCallback(() => {
-    const sample = [
-      'DERA SHANWARI RESTAURANT',
-      `PRINTER TEST (${paperWidth})`,
-      '--------------------------------',
-      `Cashier: ${cashierName}`,
-      `Time: ${new Date().toLocaleTimeString('en-PK')}`,
-      'Printer connection OK',
-    ].join('\n');
-    const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
-    if (isAndroid) {
-      const link = document.createElement('a');
-      link.href = buildRawBtUri(sample);
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+  const retryPrintJob = useCallback(
+    async (job: PrintJobRecord) => {
+      const text = job.payloadText || '';
+      if (!text) {
+        pushToast('error', 'No print payload stored for this job');
+        return;
+      }
+      const escPosBytes = buildEscPosFromText(text, {
+        title: job.jobType === 'kitchen_ticket' ? `KOT #${job.orderNumber || ''}` : settings.name,
+        autoCut: printerConfig.autoCut,
+        emphasizeHeader: job.jobType === 'kitchen_ticket',
+      });
+      const base64 = encodeBytesToBase64(escPosBytes);
+      const label = job.jobType === 'kitchen_ticket' ? 'KOT retry' : 'Bill retry';
+      const result = await dispatchThermalPrint(escPosBytes, base64, printerConfig, label);
+
+      const updated: PrintJobRecord = {
+        ...job,
+        status: result.status,
+        paperWidth: printerConfig.paperWidth,
+        createdAt: new Date().toISOString(),
+      };
+      setLocalPrints((prev) => [updated, ...prev.filter((p) => p.id !== job.id)]);
+      await persistDoc('printJobs', job.id, updated as unknown as Record<string, unknown>, 'set');
+
+      if (result.shouldTriggerBrowserPrint) {
+        triggerBrowserPrintSheet(text);
+      }
+      pushToast(result.ok ? 'success' : 'error', result.message);
+    },
+    [printerConfig, settings.name, persistDoc, triggerBrowserPrintSheet, pushToast],
+  );
+
+  const triggerTestPrint = useCallback(async () => {
+    const built = buildEscPosTestTicket(printerConfig, cashierName);
+    const result = await dispatchThermalPrint(built.escPosBytes, built.base64, printerConfig, 'Test print');
+    if (result.shouldTriggerBrowserPrint) {
+      triggerBrowserPrintSheet(built.plainText);
     }
-    pushToast('info', `Test print sent (${paperWidth})`);
-  }, [paperWidth, cashierName, pushToast]);
+    pushToast(result.ok ? 'success' : 'error', result.message);
+  }, [printerConfig, cashierName, triggerBrowserPrintSheet, pushToast]);
 
   const value = useMemo<CounterContextValue>(
     () => ({
@@ -1084,6 +1186,12 @@ export function CounterProvider({ children }: { children: React.ReactNode }) {
       setLanguage,
       paperWidth,
       setPaperWidth,
+      printerConfig,
+      updatePrinterConfig,
+      bluetoothConnectedName,
+      connectBluetoothPrinter,
+      disconnectBluetooth,
+      activeBrowserPrintText,
       isOnline,
       isSyncing,
       pendingSyncCount: syncQueue.length,
@@ -1108,6 +1216,7 @@ export function CounterProvider({ children }: { children: React.ReactNode }) {
       updateTableStatus,
       recordKhataRepayment,
       triggerPrint,
+      retryPrintJob,
       triggerTestPrint,
       toasts,
       pushToast,
@@ -1129,6 +1238,12 @@ export function CounterProvider({ children }: { children: React.ReactNode }) {
       setLanguage,
       paperWidth,
       setPaperWidth,
+      printerConfig,
+      updatePrinterConfig,
+      bluetoothConnectedName,
+      connectBluetoothPrinter,
+      disconnectBluetooth,
+      activeBrowserPrintText,
       isOnline,
       isSyncing,
       syncQueue.length,
@@ -1153,6 +1268,7 @@ export function CounterProvider({ children }: { children: React.ReactNode }) {
       updateTableStatus,
       recordKhataRepayment,
       triggerPrint,
+      retryPrintJob,
       triggerTestPrint,
       toasts,
       pushToast,

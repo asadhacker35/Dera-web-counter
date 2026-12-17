@@ -65,6 +65,21 @@ export interface Dictionary {
   signInGoogle: string;
   signOut: string;
   printerSettings: string;
+  printerConnection: string;
+  paperSize: string;
+  connRawBtUsb: string;
+  connBluetooth: string;
+  connWifi: string;
+  connBrowser: string;
+  autoPrintKot: string;
+  autoCutPaper: string;
+  wifiIpLabel: string;
+  wifiPortLabel: string;
+  wifiUseRawBtLabel: string;
+  bluetoothPairBtn: string;
+  bluetoothUseRawBtLabel: string;
+  retryPrint: string;
+  printQueue: string;
   testPrint: string;
   khataLedger: string;
   appearance: string;
@@ -152,6 +167,21 @@ export const TRANSLATIONS: Record<AppLanguage, Dictionary> = {
     signInGoogle: 'Sign in with Google',
     signOut: 'Sign Out',
     printerSettings: 'Thermal Printer',
+    printerConnection: 'Printer Connection',
+    paperSize: 'Paper Width',
+    connRawBtUsb: 'RawBT (USB OTG)',
+    connBluetooth: 'Bluetooth',
+    connWifi: 'Wi-Fi / LAN',
+    connBrowser: 'Browser',
+    autoPrintKot: 'Auto-Print KOT via RawBT',
+    autoCutPaper: 'Auto-Cut Paper (ESC/POS)',
+    wifiIpLabel: 'Printer IP Address',
+    wifiPortLabel: 'Port',
+    wifiUseRawBtLabel: 'Send Wi-Fi print via RawBT app (for Android)',
+    bluetoothPairBtn: 'Pair BLE Printer',
+    bluetoothUseRawBtLabel: 'Use RawBT for Classic Bluetooth',
+    retryPrint: 'Retry',
+    printQueue: 'Recent Print Jobs',
     testPrint: 'Test Print',
     khataLedger: 'Udhaar / Khata',
     appearance: 'Theme',
@@ -237,6 +267,21 @@ export const TRANSLATIONS: Record<AppLanguage, Dictionary> = {
     signInGoogle: 'گوگل سے سائن ان کریں',
     signOut: 'سائن آؤٹ',
     printerSettings: 'تھرمل پرنٹر',
+    printerConnection: 'پرنٹر کنکشن منتخب کریں',
+    paperSize: 'پیپر سائز',
+    connRawBtUsb: 'را بی ٹی (USB OTG)',
+    connBluetooth: 'بلوٹوتھ',
+    connWifi: 'وائی فائی / LAN',
+    connBrowser: 'براؤزر',
+    autoPrintKot: 'KOT آٹو پرنٹ (RawBT)',
+    autoCutPaper: 'آٹو پیپر کٹ (ESC/POS)',
+    wifiIpLabel: 'پرنٹر آئی پی ایڈریس',
+    wifiPortLabel: 'پورٹ',
+    wifiUseRawBtLabel: 'اینڈرائیڈ پر RawBT کے ذریعے وائی فائی پرنٹ',
+    bluetoothPairBtn: 'بلوٹوتھ پرنٹر کنیکٹ کریں',
+    bluetoothUseRawBtLabel: 'کلاسک بلوٹوتھ کے لیے RawBT استعمال کریں',
+    retryPrint: 'دوبارہ کوشش',
+    printQueue: 'حالیہ پرنٹ جابز',
     testPrint: 'ٹیسٹ پرنٹ',
     khataLedger: 'ادھار / کھاتہ',
     appearance: 'تھیم',

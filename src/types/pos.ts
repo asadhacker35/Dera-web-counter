@@ -48,10 +48,23 @@ export type OrderChannel =
   | 'waiter_app';
 
 export type PaperWidth = '58mm' | '80mm';
+export type PrinterConnectionMode = 'rawbt_usb' | 'bluetooth' | 'wifi_lan' | 'browser';
 export type AppLanguage = 'en' | 'ur';
 export type ThemeMode = 'light' | 'dark';
 export type ActiveTab = 'new_order' | 'orders' | 'tables';
 export type OrderFilterBucket = 'active' | 'ready' | 'completed';
+
+export interface PrinterConfig {
+  paperWidth: PaperWidth;
+  connectionMode: PrinterConnectionMode;
+  autoPrintKot: boolean;
+  autoCut: boolean;
+  wifiHost: string;
+  wifiPort: number;
+  wifiUseRawBt: boolean;
+  bluetoothUseRawBt: boolean;
+  bluetoothDeviceName?: string;
+}
 
 export interface MenuVariant {
   id: string;

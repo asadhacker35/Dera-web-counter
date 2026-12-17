@@ -4,22 +4,39 @@ import {
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
+  persistentMultipleTabManager,
+  memoryLocalCache,
+  enableNetwork,
   doc,
   getDocFromServer,
   type Firestore,
+  type FirestoreLocalCache,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+
+function createLocalCache(): FirestoreLocalCache {
+  try {
+    if (typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined') {
+      return persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      });
+    }
+  } catch {
+    // Fall back to in-memory cache in restricted or private browser contexts
+  }
+  return memoryLocalCache();
+}
 
 function createDb(): Firestore {
   try {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         ignoreUndefinedProperties: true,
-        localCache: persistentLocalCache(),
+        localCache: createLocalCache(),
       },
       firebaseConfig.firestoreDatabaseId,
     );
@@ -93,16 +110,46 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export async function testConnection(): Promise<boolean> {
+export async function reconnectFirestoreNetwork(): Promise<void> {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+    await enableNetwork(db);
+  } catch {
+    // Ignore transient network re-enable errors
+  }
+}
+
+let inFlightConnectionTest: Promise<boolean> | null = null;
+let connectionVerified = false;
+
+export async function testConnection(): Promise<boolean> {
+  if (connectionVerified) return true;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return false;
   }
+  if (inFlightConnectionTest) {
+    return inFlightConnectionTest;
+  }
+
+  inFlightConnectionTest = (async () => {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+      connectionVerified = true;
+      return true;
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.includes('the client is offline') &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        console.error('Please check your Firebase configuration.');
+      }
+      return false;
+    } finally {
+      inFlightConnectionTest = null;
+    }
+  })();
+
+  return inFlightConnectionTest;
 }
 
 export const OWNER_EMAILS = new Set([
